@@ -1,0 +1,32 @@
+api:
+  # format: json | gtfs-rt (protobuf)
+  format: gtfs-rt
+  # Montpellier GTFS-RT feeds (choose one URL)
+  # Vehicle positions:
+  # https://data.montpellier3m.fr/TAM_MMM_GTFSRT/VehiclePosition.pb
+  # Trip updates:
+  # https://data.montpellier3m.fr/TAM_MMM_GTFSRT/TripUpdate.pb
+  # Service alerts:
+  # https://data.montpellier3m.fr/TAM_MMM_GTFSRT/Alert.pb
+  url: "https://data.montpellier3m.fr/TAM_MMM_GTFSRT/VehiclePosition.pb"
+  # Optional query params (e.g., API key)
+  params: {}
+  # Optional headers (e.g., Authorization)
+  headers: {}
+  interval_seconds: 30
+  timeout_seconds: 10
+
+kafka:
+  # Use localhost:9094 from host (mapped in docker-compose). If running inside Docker, use kafka:9092
+  bootstrap_servers:
+    - "localhost:9094"
+  topic: "transport.raw"
+
+producer:
+  linger_ms: 50
+  batch_size: 16384
+
+message:
+  include_raw: false
+
+

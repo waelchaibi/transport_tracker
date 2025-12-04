@@ -1,0 +1,6 @@
+.venv/
+.env
+pycache_/
+spark/app/checkpoints/
+transport-tracker_superset_home/
+pg_data/

@@ -1,0 +1,129 @@
+networks:
+  de_net:
+    driver: bridge
+
+volumes:
+  zookeeper_data:
+  kafka_data:
+  pg_data:
+  superset_home:
+
+services:
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.6.1
+    container_name: zookeeper
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    ports:
+      - "2181:2181"
+    networks:
+      - de_net
+    # No volume needed for quickstart
+
+  kafka:
+    image: confluentinc/cp-kafka:7.6.1
+    container_name: kafka
+    depends_on:
+      - zookeeper
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,PLAINTEXT_HOST://localhost:9094
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: 'true'
+    ports:
+      - "9094:9094"
+    networks:
+      - de_net
+    # No volume needed for quickstart
+
+  postgres:
+    image: postgres:15
+    container_name: postgres
+    environment:
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=postgres
+      - POSTGRES_DB=transport_db
+    ports:
+      - "5432:5432"
+    networks:
+      - de_net
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d transport_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+
+  spark-app:
+    image: apache/spark:3.5.1
+    container_name: spark-app
+    depends_on:
+      - kafka
+      - postgres
+    environment:
+      - KAFKA_BOOTSTRAP_SERVERS=kafka:9092
+      - KAFKA_TOPIC=transport.raw
+      - POSTGRES_JDBC_URL=jdbc:postgresql://postgres:5432/transport_db
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=postgres
+      - CHECKPOINT_DIR=/opt/app/checkpoints/transport_raw
+      - HOME=/tmp
+      - JAVA_TOOL_OPTIONS=-Duser.home=/tmp
+    command: >
+      bash -lc "mkdir -p /tmp/.ivy2/cache /tmp/.ivy2/jars &&
+      /opt/spark/bin/spark-submit
+      --master local[*]
+      --conf spark.jars.ivy=/tmp/.ivy2
+      --packages org.apache.spark:spark-sql-kafka-0-10_2.12:3.5.1,org.postgresql:postgresql:42.7.3
+      /opt/app/streaming_job.py"
+    volumes:
+      - ./spark/app:/opt/app
+    networks:
+      - de_net
+    restart: unless-stopped
+
+  superset-init:
+    image: apache/superset:3.1.0
+    container_name: superset-init
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      - SUPERSET_SECRET_KEY=supersecretkey
+      # Use the existing Postgres DB (transport_db) for Superset metadata to keep setup simple
+      - SQLALCHEMY_DATABASE_URI=postgresql+psycopg2://postgres:postgres@postgres:5432/transport_db
+      - MAPBOX_API_KEY=${MAPBOX_API_KEY:-}
+    command: >
+      bash -c "
+      superset db upgrade &&
+      superset fab create-admin --username admin --firstname Admin --lastname User --email admin@example.com --password admin || true &&
+      superset init"
+    volumes:
+      - superset_home:/app/superset_home
+    networks:
+      - de_net
+    restart: on-failure
+
+  superset:
+    image: apache/superset:3.1.0
+    container_name: superset
+    depends_on:
+      - superset-init
+    environment:
+      - SUPERSET_SECRET_KEY=supersecretkey
+      - SQLALCHEMY_DATABASE_URI=postgresql+psycopg2://postgres:postgres@postgres:5432/transport_db
+      - MAPBOX_API_KEY=${MAPBOX_API_KEY:-}
+    ports:
+      - "8089:8088"
+    volumes:
+      - superset_home:/app/superset_home
+    networks:
+      - de_net
+    restart: unless-stopped
+
